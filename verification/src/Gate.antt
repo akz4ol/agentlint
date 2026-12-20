@@ -1,0 +1,221 @@
+-- Fingerprints are abstract equality keys. No assumption of uniqueness per finding.
+from agentlint.Kernel use scan, gate
+from Prim.Native.Nat use ℕ, ◌+◌
+from native.Bool use eqb, leb, eqb-eq-true_iff
+from std.Bool use Bool, cond, false, true, not, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+from std.Path use refl, ◌≡◌
+from std.Logic use inl, inr, ◌⊎◌, ◌↔◌
+
+pub data Severity : Type 0 where
+  low medium high : Severity
+
+pub data Threshold : Type 0 where
+  disabled : Threshold
+  at : Severity → Threshold
+
+pub data Status : Type 0 where
+  pass warn fail : Status
+
+abbrev pub Finding : Type 0
+Finding = ℕ × Severity
+
+abbrev pub known : List ℕ → ℕ → Bool
+known [] k = false
+known (i ∷ ids) k = eqb i k || known ids k
+
+abbrev pub retain : List ℕ → List Finding → List Finding
+retain ids [] = []
+retain ids (x ∷ xs) = cond (known ids x.0) (retain ids xs) (x ∷ retain ids xs)
+
+abbrev pub rank : Severity → ℕ
+rank low = 1
+rank medium = 2
+rank high = 3
+
+abbrev pub meets : Threshold → Severity → Bool
+meets disabled s = false
+meets (at t) s = leb (rank t) (rank s)
+
+abbrev pub hit : Threshold → List Finding → Bool
+hit t [] = false
+hit t (x ∷ xs) = meets t x.1 || hit t xs
+
+-- Independent policy table from the CLI regression suite.
+abbrev pub blocks : Threshold → Severity → Bool
+blocks disabled s = false
+blocks (at low) s = true
+blocks (at medium) low = false
+blocks (at medium) medium = true
+blocks (at medium) high = true
+blocks (at high) low = false
+blocks (at high) medium = false
+blocks (at high) high = true
+
+pub inclusive : (t : Threshold) (s : Severity) → meets t s ≡ blocks t s
+inclusive disabled s = refl
+inclusive (at low) low = refl
+inclusive (at low) medium = refl
+inclusive (at low) high = refl
+inclusive (at medium) low = refl
+inclusive (at medium) medium = refl
+inclusive (at medium) high = refl
+inclusive (at high) low = refl
+inclusive (at high) medium = refl
+inclusive (at high) high = refl
+
+-- Specification over the ORIGINAL input. No filtered list or numeric ranks.
+abbrev pub witness : List ℕ → Threshold → List Finding → Bool
+witness ids t [] = false
+witness ids t (x ∷ xs) =
+  (not (known ids x.0) && blocks t x.1) || witness ids t xs
+
+pub filter-hit : (ids : List ℕ) (t : Threshold) (xs : List Finding) →
+  hit t (retain ids xs) ≡ witness ids t xs
+filter-hit ids t [] = refl
+filter-hit ids t (x ∷ xs) = step (known ids x.0) (filter-hit ids t xs)
+  where
+    step : (b : Bool) → hit t (retain ids xs) ≡ witness ids t xs →
+      hit t (cond b (retain ids xs) (x ∷ retain ids xs)) ≡
+      ((not b && blocks t x.1) || witness ids t xs)
+    step true ih = ih
+    step false ih = rw (inclusive t x.1, ih) refl
+
+abbrev pub decide : List ℕ → Threshold → Threshold → Bool → List Finding → Status × ℕ
+decide ids f w err xs =
+  cond (hit f (retain ids xs)) (fail, 1)
+    (cond (hit w (retain ids xs)) (warn, 0) (cond err (fail, 4) (pass, 0)))
+
+-- err is strict mode AND at least one parse error.
+pub gate-correct : (ids : List ℕ) (f w : Threshold) (err : Bool) (xs : List Finding) →
+  decide ids f w err xs ≡
+    cond (witness ids f xs) (fail, 1)
+      (cond (witness ids w xs) (warn, 0) (cond err (fail, 4) (pass, 0)))
+gate-correct ids f w err xs = rw (filter-hit ids f xs, filter-hit ids w xs) refl
+
+abbrev pub count : Severity → List Finding → ℕ
+count s [] = 0
+count s (x ∷ xs) = cond (eqb (rank s) (rank x.1)) 1 0 + count s xs
+
+-- Status, process exit, JSON exit, high/medium/low counts.
+abbrev pub observe : List ℕ → Threshold → List Finding → Status × ℕ × ℕ × ℕ × ℕ × ℕ
+observe ids f xs =
+  let verdict = decide ids f (at medium) false xs in
+  let ys = retain ids xs in
+  (verdict.0, verdict.1, verdict.1, count high ys, count medium ys, count low ys)
+
+-- A certificate accounts for every input occurrence in sequence. A drop
+-- needs a matching fingerprint and a keep requires absence from the baseline.
+pub data Exact (ids : List ℕ) : List Finding → List Finding → Type 0 where
+  empty : Exact ids [] []
+  drop : {x : Finding} {xs ys : List Finding} →
+    known ids x.0 ≡ true → Exact ids xs ys → Exact ids (x ∷ xs) ys
+  keep : {x : Finding} {xs ys : List Finding} →
+    known ids x.0 ≡ false → Exact ids xs ys → Exact ids (x ∷ xs) (x ∷ ys)
+
+pub filter-exact : (ids : List ℕ) (xs : List Finding) → Exact ids xs (retain ids xs)
+filter-exact ids [] = empty
+filter-exact ids (x ∷ xs) = step (known ids x.0) refl (filter-exact ids xs)
+  where
+    step : (b : Bool) → known ids x.0 ≡ b → Exact ids xs (retain ids xs) →
+      Exact ids (x ∷ xs) (cond b (retain ids xs) (x ∷ retain ids xs))
+    step true h ih = drop h ih
+    step false h ih = keep h ih
+
+pub filter-idempotent : (ids : List ℕ) (xs : List Finding) →
+  retain ids (retain ids xs) ≡ retain ids xs
+filter-idempotent ids [] = refl
+filter-idempotent ids (x ∷ xs) = step (known ids x.0) refl (filter-idempotent ids xs)
+  where
+    step : (b : Bool) → known ids x.0 ≡ b →
+      retain ids (retain ids xs) ≡ retain ids xs →
+      retain ids (cond b (retain ids xs) (x ∷ retain ids xs)) ≡
+      cond b (retain ids xs) (x ∷ retain ids xs)
+    step true h ih = ih
+    step false h ih = rw (h, ih) refl
+
+-- Link the numeric Rattle contract to the typed, two-stage model.
+abbrev pub code : Threshold → ℕ
+code disabled = 0
+code (at s) = rank s
+
+abbrev pub rows : List ℕ → List Finding → List (ℕ × Bool)
+rows ids [] = []
+rows ids (x ∷ xs) = (rank x.1, known ids x.0) ∷ rows ids xs
+
+pub encoded-meets : (t : Threshold) (s : Severity) (b : Bool) →
+  (not b && not (eqb (code t) 0) && leb (code t) (rank s)) ≡ (not b && blocks t s)
+encoded-meets t s true = refl
+encoded-meets disabled s false = refl
+encoded-meets (at low) s false = inclusive (at low) s
+encoded-meets (at medium) s false = inclusive (at medium) s
+encoded-meets (at high) s false = inclusive (at high) s
+
+pub scan-correct : (ids : List ℕ) (t : Threshold) (xs : List Finding) →
+  scan (code t) (rows ids xs) ≡ witness ids t xs
+scan-correct ids t [] = refl
+scan-correct ids t (x ∷ xs) =
+  rw (encoded-meets t x.1 (known ids x.0), scan-correct ids t xs) refl
+
+abbrev pub tag : Status → ℕ
+tag pass = 0
+tag warn = 1
+tag fail = 2
+
+abbrev pub encode : Status × ℕ → ℕ × ℕ
+encode r = (tag r.0, r.1)
+
+pub status-code : (a b e : Bool) →
+  cond a (2, 1) (cond b (1, 0) (cond e (2, 4) (0, 0))) ≡
+  encode (cond a (fail, 1) (cond b (warn, 0) (cond e (fail, 4) (pass, 0))))
+status-code true b e = refl
+status-code false true e = refl
+status-code false false true = refl
+status-code false false false = refl
+
+pub rattle-refines : (ids : List ℕ) (f w : Threshold) (err : Bool) (xs : List Finding) →
+  gate (code f) (code w) err (rows ids xs) ≡ encode (decide ids f w err xs)
+rattle-refines ids f w err xs =
+  rw (scan-correct ids f xs, scan-correct ids w xs, gate-correct ids f w err xs)
+    (status-code (witness ids f xs) (witness ids w xs) err)
+
+-- Independent, propositional membership. A match has an equality witness.
+abbrev pub Member : ℕ → List ℕ → Type 0
+Member k [] = ⊥
+Member k (i ∷ ids) = (i ≡ k) ⊎ Member k ids
+
+pub either-true : (a b : Bool) → ((a || b) ≡ true) ↔ ((a ≡ true) ⊎ (b ≡ true))
+either-true true b = (λ _. inl refl, λ _. refl)
+either-true false b = (λ h. inr h, λ h. elim h [ inl p ↦ grind_qf p | inr p ↦ p ])
+
+pub lookup-correct : (ids : List ℕ) (k : ℕ) → (known ids k ≡ true) ↔ Member k ids
+lookup-correct [] k = (λ h. grind_qf h, λ h. absurd h)
+lookup-correct (i ∷ ids) k =
+  let test = either-true (eqb i k) (known ids k) in
+  let head = eqb-eq-true_iff i k in
+  let tail = lookup-correct ids k in
+  (λ h. elim (test.0 h) [ inl p ↦ inl (head.0 p) | inr p ↦ inr (tail.0 p) ],
+   λ h. test.1 (elim h [ inl p ↦ inl (head.1 p) | inr p ↦ inr (tail.1 p) ]))
+
+-- Independent functional rendering of lib.rt's short-circuit loop. The
+-- input here is already annotated with the baseline membership bit.
+abbrev pub search-rows : ℕ → List (ℕ × Bool) → Bool
+search-rows t [] = false
+search-rows t (x ∷ xs) =
+  cond x.1 (search-rows t xs)
+    (cond (eqb t 0) (search-rows t xs)
+      (cond (leb t x.0) true (search-rows t xs)))
+
+pub loop-correct : (t : ℕ) (xs : List (ℕ × Bool)) →
+  search-rows t xs ≡ scan t xs
+loop-correct t [] = refl
+loop-correct t (x ∷ xs) = step x.1 (eqb t 0) (leb t x.0) (loop-correct t xs)
+  where
+    step : (old off enough : Bool) → search-rows t xs ≡ scan t xs →
+      cond old (search-rows t xs)
+        (cond off (search-rows t xs) (cond enough true (search-rows t xs))) ≡
+      ((not old && not off && enough) || scan t xs)
+    step true off enough ih = ih
+    step false true enough ih = ih
+    step false false true ih = refl
+    step false false false ih = ih

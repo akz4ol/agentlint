@@ -1,0 +1,30 @@
+#![targets("x86_64-linux")]
+
+// Row = (severity rank, baseline membership). Threshold 0 is disabled.
+#[total]
+pub fn scan(items: &[(u8, bool)], threshold: u8) -> bool
+    ensures { result ≡ specs.scan threshold items.now }
+{
+    for &row in items {
+        if !row.1 && threshold != 0 && threshold <= row.0 {
+            return true;
+        }
+    }
+    false
+}
+
+// err = strict mode with parse errors. Returns (status tag, exit code).
+#[total]
+pub fn gate(items: &[(u8, bool)], failure: u8, warning: u8, err: bool) -> (u8, u8)
+    ensures { result ≡ specs.gate failure warning err items.now }
+{
+    if scan(items, failure) {
+        (2, 1)
+    } else if scan(items, warning) {
+        (1, 0)
+    } else if err {
+        (2, 4)
+    } else {
+        (0, 0)
+    }
+}

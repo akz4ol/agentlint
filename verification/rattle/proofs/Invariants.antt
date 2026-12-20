@@ -1,0 +1,10 @@
+from RattleGenerated.Prelude use ThisTarget, ◌≡◌
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.agentlint.crate.given use scan-given
+from Rattle.agentlint.specs use scan as hits
+
+abbrev pub scan {𝓁} : scan-given {𝓁, _}
+scan = record {
+  loop-row = λ now. hits now.threshold now.row-iterator ≡ hits now.threshold now.items.now;
+}

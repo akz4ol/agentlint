@@ -43,3 +43,8 @@ pnpm-lock.yaml
 
 # Test outputs
 agentlint.sarif
+
+# Pinned Rattle source checkout and Bazel outputs
+/rattle-src/
+/verification/rattle/bazel-*
+/verification/rattle/MODULE.bazel.lock
