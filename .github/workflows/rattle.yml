@@ -7,6 +7,11 @@ on:
       - 'verification/bootstrap.sh'
       - '.github/workflows/rattle.yml'
 
+# Serialize revisions so a new commit can reuse the completed bootstrap.
+concurrency:
+  group: rattle-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
@@ -14,6 +19,23 @@ env:
   RATTLE_REV: 3237c1496bb7566637d2bacf51c67d8c984d4e56
 
 jobs:
+  analysis:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: anthropics/rattle
+          ref: ${{ env.RATTLE_REV }}
+          path: rattle-src
+          persist-credentials: false
+      - name: Analyze the proof target without compiling
+        working-directory: verification/rattle
+        run: bazel build --nobuild --define checked=off //:agentlint
+
   bootstrap:
     runs-on: ubuntu-24.04
     timeout-minutes: 360

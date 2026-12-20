@@ -271,6 +271,7 @@ AgentLint is purpose-built for AI agent configs. General linters miss agent-spec
 - [CLI Reference](docs/cli.md)
 - [FAQ](docs/faq.md)
 - [Architecture](docs/design.md)
+- [Baseline and severity verification](verification/README.md)
 - [Pre-commit Hook](docs/pre-commit.md)
 - [Contributing](CONTRIBUTING.md)
 - [Security Policy](SECURITY.md)

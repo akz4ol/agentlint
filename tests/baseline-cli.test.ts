@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from 'child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'fs';
 import { join } from 'path';
 import { Baseline } from '../src/baseline';
 import { Severity } from '../src/ir/types';
@@ -62,6 +62,17 @@ describe.each(['none', 'low', 'medium', 'high'] as const)('baseline with --fail-
     ], { encoding: 'utf8' });
     expect(run.stderr).toBe('');
     const { summary } = JSON.parse(readFileSync(reportPath, 'utf8'));
+    // Optional evidence for verification/verify.py. Capture actual CLI outputs.
+    if (process.env.AGENTLINT_PROOF_OUTPUT) {
+      const observation = {
+        threshold, ...state, status: summary.status, exit: run.status,
+        json_exit: summary.exit_code,
+        high_count: summary.counts_by_severity.high,
+        medium_count: summary.counts_by_severity.medium,
+        low_count: summary.counts_by_severity.low,
+      };
+      appendFileSync(process.env.AGENTLINT_PROOF_OUTPUT, JSON.stringify(observation) + '\n');
+    }
     expect(summary.counts_by_severity).toEqual({
       high: Number(state.high === 'retained'),
       medium: Number(state.medium === 'retained'),

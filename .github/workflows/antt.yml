@@ -1,0 +1,40 @@
+name: AnTT
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  RATTLE_REV: 3237c1496bb7566637d2bacf51c67d8c984d4e56
+
+jobs:
+  gate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: anthropics/rattle
+          ref: ${{ env.RATTLE_REV }}
+          path: rattle-src
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build pinned checker
+        working-directory: rattle-src/antt
+        run: cargo build --locked -p antt
+      - run: npm ci --ignore-scripts
+      - name: Check proofs, fresh CLI observations and historical failures
+        run: ANTT="$PWD/rattle-src/antt/target/debug/antt" python3 verification/verify.py
+      - name: Smoke-test Rust-compatible bodies
+        run: python3 verification/check-body.py
