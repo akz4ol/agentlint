@@ -340,10 +340,10 @@ export class Scanner {
   /**
    * Determine scan status and exit code based on findings
    */
-  private determineStatus(findings: Finding[], errors: string[]): { status: ScanStatus; exitCode: number } {
+  determineStatus(findings: Finding[], errors: string[]): { status: ScanStatus; exitCode: number } {
     const policy = this.options.policy.policy;
 
-    // Check for high severity findings
+    // Check the configured failure threshold
     if (policy.fail_on !== 'none') {
       const failFindings = this.ruleEngine.filterBySeverity(findings, policy.fail_on as Severity);
       if (failFindings.length > 0) {

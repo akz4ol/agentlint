@@ -105,7 +105,7 @@ program
     });
 
     try {
-      const result = await scanner.scan();
+      let result = await scanner.scan();
 
       // Handle fix mode
       if (options.fix || options.dryRun) {
@@ -140,10 +140,7 @@ program
 
         // Re-scan after fixes if not dry run
         if (!options.dryRun && fixResult.applied > 0) {
-          const newResult = await scanner.scan();
-          result.findings = newResult.findings;
-          result.exitCode = newResult.exitCode;
-          result.status = newResult.status;
+          result = await scanner.scan();
         }
       }
 
@@ -191,24 +188,9 @@ program
             console.log(`  ${baselineResult.fixedFindings} baselined finding(s) appear to be fixed`);
           }
           console.log();
-        }
 
-        // Update result with filtered findings
-        result.findings = filtered;
-
-        // Recalculate exit code based on filtered findings
-        const highCount = filtered.filter(f => f.severity === 'high').length;
-        const mediumCount = filtered.filter(f => f.severity === 'medium').length;
-
-        if (highCount > 0 && ['high'].includes(policy.policy.fail_on)) {
-          result.exitCode = 1;
-          result.status = 'fail';
-        } else if (mediumCount > 0 && ['medium', 'high'].includes(policy.policy.fail_on)) {
-          result.exitCode = 1;
-          result.status = 'fail';
-        } else if (filtered.length === 0) {
-          result.exitCode = 0;
-          result.status = 'pass';
+          result.findings = filtered;
+          Object.assign(result, scanner.determineStatus(filtered, result.errors));
         }
       }
 
