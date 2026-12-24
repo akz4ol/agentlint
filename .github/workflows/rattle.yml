@@ -1,0 +1,116 @@
+name: Rattle compiler
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'verification/rattle/**'
+      - 'verification/bootstrap.sh'
+      - '.github/workflows/rattle.yml'
+
+# Serialize revisions so a new commit can reuse the completed bootstrap.
+concurrency:
+  group: rattle-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  RATTLE_REV: 3237c1496bb7566637d2bacf51c67d8c984d4e56
+
+jobs:
+  analysis:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: anthropics/rattle
+          ref: ${{ env.RATTLE_REV }}
+          path: rattle-src
+          persist-credentials: false
+      - name: Analyze the proof target without compiling
+        working-directory: verification/rattle
+        run: bazel build --nobuild --define checked=off //:agentlint
+
+  bootstrap:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: anthropics/rattle
+          ref: ${{ env.RATTLE_REV }}
+          path: rattle-src
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        id: first
+        with:
+          path: rattle-src/rattle/build/stage1/bootstrap
+          key: stage1-${{ env.RATTLE_REV }}-${{ hashFiles('verification/bootstrap.sh') }}
+      - uses: actions/cache/restore@v4
+        if: steps.first.outputs.cache-hit != 'true'
+        with:
+          path: rattle-src/rattle/build/stage1/bootstrap.work
+          key: partial-${{ env.RATTLE_REV }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: partial-${{ env.RATTLE_REV }}-${{ github.run_id }}-
+      - name: Bootstrap first compiler
+        if: steps.first.outputs.cache-hit != 'true'
+        id: build
+        run: timeout 315m bash verification/bootstrap.sh first
+      - name: Preserve completed evaluations for a rerun
+        if: failure() && steps.build.outcome == 'failure'
+        uses: actions/cache/save@v4
+        with:
+          path: rattle-src/rattle/build/stage1/bootstrap.work
+          key: partial-${{ env.RATTLE_REV }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/cache/save@v4
+        if: steps.first.outputs.cache-hit != 'true'
+        with:
+          path: rattle-src/rattle/build/stage1/bootstrap
+          key: ${{ steps.first.outputs.cache-primary-key }}
+
+  verify:
+    needs: bootstrap
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: anthropics/rattle
+          ref: ${{ env.RATTLE_REV }}
+          path: rattle-src
+          persist-credentials: false
+      - uses: actions/cache/restore@v4
+        id: compiler
+        with:
+          path: rattle-src/rattle/build/rattle
+          key: compiler-${{ env.RATTLE_REV }}-${{ hashFiles('verification/bootstrap.sh') }}
+      - uses: actions/cache/restore@v4
+        if: steps.compiler.outputs.cache-hit != 'true'
+        with:
+          path: rattle-src/rattle/build/stage1/bootstrap
+          key: stage1-${{ env.RATTLE_REV }}-${{ hashFiles('verification/bootstrap.sh') }}
+          fail-on-cache-miss: true
+      - name: Bootstrap stages 2 through 5 and compare final builds
+        if: steps.compiler.outputs.cache-hit != 'true'
+        run: bash verification/bootstrap.sh finish
+      - uses: actions/cache/save@v4
+        if: steps.compiler.outputs.cache-hit != 'true'
+        with:
+          path: rattle-src/rattle/build/rattle
+          key: ${{ steps.compiler.outputs.cache-primary-key }}
+      - name: Prove the AgentLint crate
+        working-directory: verification/rattle
+        run: |
+          grep -qw avx2 /proc/cpuinfo
+          bazel build --jobs=2 --define checked=off //:agentlint

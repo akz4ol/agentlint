@@ -1,0 +1,17 @@
+-- Numeric interface of the Rattle crate. A row contains the severity rank
+-- and the result of looking up its stable fingerprint in the baseline.
+from Prim.Native.Nat use ℕ
+from native.Bool use eqb, leb
+from std.Bool use Bool, cond, false, not, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌
+
+abbrev pub scan : ℕ → List (ℕ × Bool) → Bool
+scan threshold [] = false
+scan threshold (row ∷ rows) =
+  (not row.1 && not (eqb threshold 0) && leb threshold row.0) || scan threshold rows
+
+-- Pair of status tag (0 pass, 1 warning, 2 failure) and CLI exit code.
+abbrev pub gate : ℕ → ℕ → Bool → List (ℕ × Bool) → ℕ × ℕ
+gate f w err rows =
+  cond (scan f rows) (2, 1)
+    (cond (scan w rows) (1, 0) (cond err (2, 4) (0, 0)))
